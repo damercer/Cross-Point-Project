@@ -1,0 +1,3 @@
+__pycache__/
+*.pyc
+scb_readings_log*.jsonl

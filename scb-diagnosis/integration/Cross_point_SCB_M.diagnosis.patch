@@ -1,0 +1,100 @@
+--- Cross_point_SCB_M.py (original)
++++ Cross_point_SCB_M.py (with diagnosis)
+@@ -25,4 +25,54 @@
+ #
+ from tkinter import scrolledtext
++# SCB-DIAGNOSIS: start (added by scb-diagnosis/integration/apply_patch.py)
++# Explains verify results in plain words. Rule-based thresholds and fixed
++# sentences; no AI. Remove everything between the start and end markers to undo.
++try:
++    import scb_diagnose
++except Exception as _scb_err:
++    scb_diagnose = None
++    print("SCB diagnosis not loaded:", _scb_err)
++LastReadings = {"bjt": None, "diode": None}
++SCB_LOG_FILE = "scb_readings_log.jsonl"  # every verify result is appended here; set to "" to stop logging
++def _scb_record(kind, name, holes, expected, board_message, readings):
++    import json as _json, time as _time
++    rec = {"time": _time.strftime("%Y-%m-%d %H:%M:%S"), "kind": kind, "name": name, "holes": holes,
++           "expected": expected, "board_message": str(board_message).strip(), "readings": readings}
++    text = ""
++    if scb_diagnose is not None:
++        try:
++            d = scb_diagnose.diagnose(rec)
++            rec["diagnosis"] = {k: d.get(k) for k in ("fault", "possible", "confidence", "headline")}
++            text = scb_diagnose.format_for_board(d, width=0)  # ALICE's text box wraps lines itself
++        except Exception as e:
++            print("SCB diagnosis error:", e)
++    if SCB_LOG_FILE:
++        try:
++            with open(SCB_LOG_FILE, "a") as f:
++                f.write(_json.dumps(rec) + "\n")
++        except Exception as e:
++            print("SCB log error:", e)
++    return text
++def SCB_Explain_2T(Name, xpin1, xpin2, ValString, Meas, DMeas, R_Line):
++    try:
++        if "R" in Name:
++            return _scb_record("resistor", Name, [xpin1, xpin2], ValString, R_Line, {"ohms": float(Meas)})
++        if "C" in Name:
++            return _scb_record("capacitor", Name, [xpin1, xpin2], ValString, R_Line, {"farads": float(Meas)})
++        if "D" in Name:
++            dio = LastReadings.get("diode") or {}
++            return _scb_record("diode", Name, [xpin1, xpin2], ValString, R_Line,
++                               {"diode_check": DMeas, "vmax": dio.get("vmax"), "vmin": dio.get("vmin")})
++    except Exception as e:
++        print("SCB diagnosis error:", e)
++    return ""
++def SCB_Explain_BJT(Tname, xpin1, xpin2, xpin3, TVString, Polr, R_Line):
++    try:
++        return _scb_record("bjt", Tname, {"C": xpin1, "B": xpin2, "E": xpin3}, TVString, R_Line,
++                           {"be_check": Polr, "bjt": LastReadings.get("bjt")})
++    except Exception as e:
++        print("SCB diagnosis error:", e)
++        return ""
++# SCB-DIAGNOSIS: end
+ #
+ AIPrompt = 1
+@@ -7557,4 +7607,5 @@
+                     Meas = VerifyCap2(xpin1,xpin2, "24k")
+             elif "D" in Name:
++                LastReadings["diode"] = None  # SCB-DIAGNOSIS
+                 DMeas = VerifyDiode2(xpin1,xpin2)
+             if "0" == xpin1:
+@@ -7592,4 +7643,5 @@
+             else:
+                 R_Line = Name + " = " + Ftxt + " Expected " + ValString
++            R_Line = R_Line + SCB_Explain_2T(Name, xpin1, xpin2, ValString, Meas, DMeas, R_Line)  # SCB-DIAGNOSIS
+         else: # Use Red 2 limited device checks
+             if ("R" in Name) or ("C" in Name):
+@@ -7707,4 +7759,5 @@
+                 else:
+                     BJT = "XXX"
++                LastReadings["bjt"] = None  # SCB-DIAGNOSIS
+                 QBeta, QOff = VerifyBJT(xpin1, xpin2, xpin3, BJT)
+             elif "M" in Tname:
+@@ -7735,4 +7788,6 @@
+             else:
+                 R_Line = Tname + " Found Open, Expected " + TVString
++            if "Q" in Tname:  # SCB-DIAGNOSIS
++                R_Line = R_Line + SCB_Explain_BJT(Tname, xpin1, xpin2, xpin3, TVString, Polr, R_Line)
+         else: # Use Red 2 limited device checks
+             # Check if BJT or MOS FWRevOne = "Red2"
+@@ -8309,4 +8364,5 @@
+     ser.write(b'? 1 0 0 0\n') # Disable test resistors
+     #
++    LastReadings["diode"] = {"vmax": float(VMaxB), "vmin": float(VMinB), "check": DiodeAK}  # SCB-DIAGNOSIS
+     return(DiodeAK)
+ # print(VerifyBJT( "BR2", "BR3", "BR4", "NPN" ))
+@@ -8426,4 +8482,5 @@
+ ##        else:
+ ##            BJTOn = 0
++    LastReadings["bjt"] = {"v_base": float(VBase), "v_col": float(VCol), "v_emit": float(VEmit), "beta": int(Beta)}  # SCB-DIAGNOSIS
+     # Connect Open to Base
+     set_connection(BaseJp, Base, 0)
+@@ -8455,4 +8512,5 @@
+     ser.write(b'? 1 0 0 0\n') # Disable test resistors
+     #
++    LastReadings["bjt"]["v_col_off"] = float(VCol)  # SCB-DIAGNOSIS
+     return(BJTOn, BJTOff)
+ # print(VerifyMOS("BR2", "BR3", "BR4", "NMOS"))
